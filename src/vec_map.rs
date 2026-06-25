@@ -768,6 +768,163 @@ impl<K: Ord + 'static, V, A: Array<Item = (K, V)>> VecMap<A> {
     }
 }
 
+impl<K: Ord, V, A: Array<Item = (K, V)>> VecMap<A> {
+    /// Gets the given key's corresponding entry in the map for in-place manipulation.
+    ///
+    /// Like the other single-key methods this is a single binary search (`O(log N)`), so it
+    /// is cheaper than a `get_mut` followed by an `insert` when you need update-or-insert.
+    pub fn entry(&mut self, key: K) -> Entry<'_, K, A> {
+        match self.0.binary_search_by(|(k, _)| k.cmp(&key)) {
+            Ok(index) => Entry::Occupied(OccupiedEntry {
+                vec: &mut self.0,
+                index,
+            }),
+            Err(index) => Entry::Vacant(VacantEntry {
+                vec: &mut self.0,
+                index,
+                key,
+            }),
+        }
+    }
+}
+
+/// A view into a single entry in a [`VecMap`], which may either be vacant or occupied.
+///
+/// This is constructed from [`VecMap::entry`].
+pub enum Entry<'a, K, A: Array> {
+    /// An occupied entry.
+    Occupied(OccupiedEntry<'a, A>),
+    /// A vacant entry.
+    Vacant(VacantEntry<'a, K, A>),
+}
+
+impl<'a, K: Ord + 'a, V: 'a, A: Array<Item = (K, V)>> Entry<'a, K, A> {
+    /// A reference to this entry's key.
+    pub fn key(&self) -> &K {
+        match self {
+            Entry::Occupied(e) => e.key(),
+            Entry::Vacant(e) => e.key(),
+        }
+    }
+
+    /// Ensures a value is in the entry by inserting the given default if vacant, and returns a
+    /// mutable reference to the value.
+    pub fn or_insert(self, default: V) -> &'a mut V {
+        match self {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(default),
+        }
+    }
+
+    /// Ensures a value is in the entry by inserting the result of `default` if vacant, and
+    /// returns a mutable reference to the value.
+    pub fn or_insert_with<F: FnOnce() -> V>(self, default: F) -> &'a mut V {
+        match self {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(default()),
+        }
+    }
+
+    /// Like [`or_insert_with`](Self::or_insert_with), but the default function gets a reference
+    /// to the key.
+    pub fn or_insert_with_key<F: FnOnce(&K) -> V>(self, default: F) -> &'a mut V {
+        match self {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                let value = default(e.key());
+                e.insert(value)
+            }
+        }
+    }
+
+    /// Provides in-place mutable access to an occupied entry before any potential inserts.
+    pub fn and_modify<F: FnOnce(&mut V)>(mut self, f: F) -> Self {
+        if let Entry::Occupied(e) = &mut self {
+            f(e.get_mut());
+        }
+        self
+    }
+}
+
+impl<'a, K: Ord + 'a, V: Default + 'a, A: Array<Item = (K, V)>> Entry<'a, K, A> {
+    /// Ensures a value is in the entry by inserting the default value if vacant, and returns a
+    /// mutable reference to the value.
+    pub fn or_default(self) -> &'a mut V {
+        match self {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(V::default()),
+        }
+    }
+}
+
+/// A view into an occupied entry in a [`VecMap`]. It is part of the [`Entry`] enum.
+pub struct OccupiedEntry<'a, A: Array> {
+    vec: &'a mut SmallVec<A>,
+    index: usize,
+}
+
+impl<'a, K: Ord + 'a, V: 'a, A: Array<Item = (K, V)>> OccupiedEntry<'a, A> {
+    /// A reference to this entry's key.
+    pub fn key(&self) -> &K {
+        &self.vec[self.index].0
+    }
+
+    /// A reference to this entry's value.
+    pub fn get(&self) -> &V {
+        &self.vec[self.index].1
+    }
+
+    /// A mutable reference to this entry's value.
+    pub fn get_mut(&mut self) -> &mut V {
+        &mut self.vec[self.index].1
+    }
+
+    /// Converts the entry into a mutable reference to its value, with the lifetime of the map.
+    pub fn into_mut(self) -> &'a mut V {
+        &mut self.vec[self.index].1
+    }
+
+    /// Sets this entry's value, returning the old value.
+    pub fn insert(&mut self, value: V) -> V {
+        core::mem::replace(&mut self.vec[self.index].1, value)
+    }
+
+    /// Removes the entry, returning the value.
+    pub fn remove(self) -> V {
+        self.remove_entry().1
+    }
+
+    /// Removes the entry, returning the stored key and value.
+    pub fn remove_entry(self) -> (K, V) {
+        self.vec.remove(self.index)
+    }
+}
+
+/// A view into a vacant entry in a [`VecMap`]. It is part of the [`Entry`] enum.
+pub struct VacantEntry<'a, K, A: Array> {
+    vec: &'a mut SmallVec<A>,
+    index: usize,
+    key: K,
+}
+
+impl<'a, K: Ord + 'a, V: 'a, A: Array<Item = (K, V)>> VacantEntry<'a, K, A> {
+    /// A reference to the key that would be used when inserting through this entry.
+    pub fn key(&self) -> &K {
+        &self.key
+    }
+
+    /// Takes ownership of the key, leaving the entry vacant.
+    pub fn into_key(self) -> K {
+        self.key
+    }
+
+    /// Inserts the value through this entry, returning a mutable reference to it.
+    pub fn insert(self, value: V) -> &'a mut V {
+        self.vec.insert(self.index, (self.key, value));
+        &mut self.vec[self.index].1
+    }
+}
+
 #[cfg(feature = "serde")]
 impl<K, V, A: Array<Item = (K, V)>> Serialize for VecMap<A>
 where
@@ -1016,6 +1173,77 @@ mod tests {
             let actual = a.inner_join(&b, |_, a,_| Some(*a));
             expected == actual
         }
+    }
+
+    quickcheck! {
+        /// `entry(..).or_insert(..)` must behave like `BTreeMap::entry`, both for the value it
+        /// returns and for the resulting map.
+        fn entry_or_insert(reference: Ref, key: i32, value: i32) -> bool {
+            let mut expected = reference.clone();
+            let expected_ret = *expected.entry(key).or_insert(value);
+
+            let mut actual: Test = reference.into();
+            let actual_ret = *actual.entry(key).or_insert(value);
+
+            expected_ret == actual_ret && actual == expected.into()
+        }
+
+        /// `and_modify(..).or_insert(..)` must match `BTreeMap` for both the present and absent
+        /// key cases.
+        fn entry_and_modify(reference: Ref, key: i32, value: i32) -> bool {
+            let mut expected = reference.clone();
+            expected.entry(key).and_modify(|v| *v += 1).or_insert(value);
+
+            let mut actual: Test = reference.into();
+            actual.entry(key).and_modify(|v| *v += 1).or_insert(value);
+
+            actual == expected.into()
+        }
+    }
+
+    #[test]
+    fn entry_occupied() {
+        let mut map: Test = btreemap! { 1 => 10, 2 => 20 }.into();
+        match map.entry(2) {
+            Entry::Occupied(mut e) => {
+                assert_eq!(e.key(), &2);
+                assert_eq!(e.get(), &20);
+                *e.get_mut() += 1;
+                assert_eq!(e.insert(99), 21);
+                assert_eq!(e.remove(), 99);
+            }
+            Entry::Vacant(_) => panic!("expected occupied entry"),
+        }
+        assert_eq!(map, btreemap! { 1 => 10 }.into());
+    }
+
+    #[test]
+    fn entry_vacant() {
+        let mut map: Test = btreemap! { 1 => 10, 3 => 30 }.into();
+        match map.entry(2) {
+            Entry::Vacant(e) => {
+                assert_eq!(e.key(), &2);
+                assert_eq!(*e.insert(20), 20);
+            }
+            Entry::Occupied(_) => panic!("expected vacant entry"),
+        }
+        // inserted in sorted position
+        assert_eq!(map.into_inner().into_vec(), vec![(1, 10), (2, 20), (3, 30)]);
+    }
+
+    #[test]
+    fn entry_or_insert_with_key() {
+        let mut map: Test = VecMap::empty();
+        assert_eq!(*map.entry(5).or_insert_with_key(|k| k * 2), 10);
+        assert_eq!(*map.entry(5).or_insert_with_key(|k| k * 100), 10);
+    }
+
+    #[test]
+    fn entry_or_default() {
+        let mut map: Test = VecMap::empty();
+        assert_eq!(*map.entry(1).or_default(), 0);
+        *map.entry(1).or_default() += 7;
+        assert_eq!(map.get(&1), Some(&7));
     }
 
     #[test]
