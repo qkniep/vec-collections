@@ -200,7 +200,7 @@ impl<A: Array> Default for VecMap<A> {
 
 impl<A: Array> From<VecMap<A>> for VecSet<A> {
     fn from(value: VecMap<A>) -> Self {
-        // entries are sorted by unique first elemnt, so they are also a valid set
+        // entries are sorted by unique first element, so they are also a valid set
         VecSet::new_unsafe(value.0)
     }
 }
@@ -766,6 +766,33 @@ impl<K: Ord + 'static, V, A: Array<Item = (K, V)>> VecMap<A> {
             Err(_) => None,
         }
     }
+
+    /// Removes a key from the map, returning the stored value if the key was present.
+    ///
+    /// This is `O(n)` because it shifts the trailing elements of the underlying array.
+    /// Prefer [`retain`](VecMap::retain) when removing a large number of keys.
+    pub fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.remove_entry(key).map(|(_, v)| v)
+    }
+
+    /// Removes a key from the map, returning the stored key and value if the key was present.
+    ///
+    /// This is `O(n)` because it shifts the trailing elements of the underlying array.
+    /// Prefer [`retain`](VecMap::retain) when removing a large number of keys.
+    pub fn remove_entry<Q>(&mut self, key: &Q) -> Option<(K, V)>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.0
+            .binary_search_by_key(&key, |p| p.0.borrow())
+            .ok()
+            .map(|index| self.0.remove(index))
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -1016,6 +1043,14 @@ mod tests {
             let actual = a.inner_join(&b, |_, a,_| Some(*a));
             expected == actual
         }
+
+        fn remove(map: Ref, key: i32) -> bool {
+            let mut expected = map.clone();
+            let expected_removed = expected.remove(&key);
+            let mut actual: Test = map.into();
+            let actual_removed = actual.remove(&key);
+            expected_removed == actual_removed && actual == Test::from(expected)
+        }
     }
 
     #[test]
@@ -1041,5 +1076,23 @@ mod tests {
         });
         assert_eq!(actual, expected);
         println!("{:?}", actual);
+    }
+
+    #[test]
+    fn remove_test() {
+        let mut map: Test = btreemap! { 1 => 10, 2 => 20, 3 => 30 }.into();
+
+        // removing a present key returns its value and keeps the rest sorted
+        assert_eq!(map.remove(&2), Some(20));
+        assert_eq!(map, btreemap! { 1 => 10, 3 => 30 }.into());
+
+        // removing an absent key is a no-op
+        assert_eq!(map.remove(&2), None);
+        assert_eq!(map.remove(&99), None);
+
+        // remove_entry returns the stored key as well
+        assert_eq!(map.remove_entry(&1), Some((1, 10)));
+        assert_eq!(map.remove_entry(&1), None);
+        assert_eq!(map, btreemap! { 3 => 30 }.into());
     }
 }
