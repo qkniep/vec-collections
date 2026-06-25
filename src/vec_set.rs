@@ -754,7 +754,12 @@ where
     }
 
     pub fn union_with(&mut self, that: &impl AbstractVecSet<A::Item>) {
-        InPlaceSmallVecMergeStateRef::merge(&mut self.0, &that.as_slice(), SetUnionOp, NoConverter);
+        InPlaceSmallVecMergeStateRef::merge(
+            &mut self.0,
+            &that.as_slice(),
+            SetUnionOp,
+            CloneConverter,
+        );
     }
 
     pub fn intersection_with(&mut self, that: &impl AbstractVecSet<A::Item>) {
@@ -770,8 +775,8 @@ where
         InPlaceSmallVecMergeStateRef::merge(
             &mut self.0,
             &that.as_slice(),
-            SetIntersectionOp,
-            NoConverter,
+            SetXorOp,
+            CloneConverter,
         );
     }
 
@@ -925,6 +930,42 @@ mod test {
             let actual: Vec<i64> = a1.into();
             let actual2: Vec<i64> = r2.into();
             expected == actual && expected == actual2
+        }
+
+        fn union_with(a: Reference, b: Reference) -> bool {
+            let mut a1: Test = a.iter().cloned().collect();
+            let b1: Test = b.iter().cloned().collect();
+            a1.union_with(&b1);
+            let expected: Vec<i64> = a.union(&b).cloned().collect();
+            let actual: Vec<i64> = a1.into();
+            expected == actual
+        }
+
+        fn intersection_with(a: Reference, b: Reference) -> bool {
+            let mut a1: Test = a.iter().cloned().collect();
+            let b1: Test = b.iter().cloned().collect();
+            a1.intersection_with(&b1);
+            let expected: Vec<i64> = a.intersection(&b).cloned().collect();
+            let actual: Vec<i64> = a1.into();
+            expected == actual
+        }
+
+        fn xor_with(a: Reference, b: Reference) -> bool {
+            let mut a1: Test = a.iter().cloned().collect();
+            let b1: Test = b.iter().cloned().collect();
+            a1.xor_with(&b1);
+            let expected: Vec<i64> = a.symmetric_difference(&b).cloned().collect();
+            let actual: Vec<i64> = a1.into();
+            expected == actual
+        }
+
+        fn difference_with(a: Reference, b: Reference) -> bool {
+            let mut a1: Test = a.iter().cloned().collect();
+            let b1: Test = b.iter().cloned().collect();
+            a1.difference_with(&b1);
+            let expected: Vec<i64> = a.difference(&b).cloned().collect();
+            let actual: Vec<i64> = a1.into();
+            expected == actual
         }
 
         fn is_disjoint(a: Reference, b: Reference) -> bool {
